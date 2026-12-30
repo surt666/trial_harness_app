@@ -19,3 +19,5 @@ dev = [
 [tool.pyright]
 venvPath = "."
 venv = ".venv"
+# Assignment input: runs on Databricks, only read as text here.
+ignore = ["cash_application_engine.py"]
