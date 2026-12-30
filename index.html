@@ -48,7 +48,7 @@
 <script>
 const AUDIENCES = { manager: "Manager", developer: "Developer", agent: "AI agent" };
 const $ = id => document.getElementById(id);
-let docs = {}, current = "manager";
+let docs = {}, current = "manager", nb;
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -94,7 +94,8 @@ function render() {
   }));
   const doc = docs[current];
   if (!doc) return $("doc").replaceChildren(el("p", { textContent: "Writing and checking this document…" }));
-  if (doc.error) return $("doc").replaceChildren(el("p", { textContent: doc.error }));
+  if (doc.error) return $("doc").replaceChildren(el("p", { textContent: doc.error }),
+    el("button", { textContent: "Try again", onclick: () => write(current) }));
   const parts = doc.sections.flatMap(s => [
     el("h2", { textContent: s.heading }),
     s.claims.length
@@ -107,23 +108,32 @@ function render() {
   $("doc").replaceChildren(...parts);
 }
 
+async function write(audience) {
+  const book = nb;
+  delete docs[audience];
+  render();
+  let doc;
+  try { doc = await post("/api/generate", { name: book.name, source: book.source, audience }); }
+  catch (e) { doc = { error: e.message }; }
+  if (book !== nb) return;  // another notebook was opened meanwhile
+  docs[audience] = doc;
+  render();
+  const failed = Object.values(docs).filter(d => d.error).length;
+  $("status").textContent = book.name + ": " + (failed ? failed + " document(s) failed."
+    : Object.keys(docs).length < 3 ? "generating…" : "all documents ready.");
+}
+
 $("form").onsubmit = async event => {
   event.preventDefault();
   $("go").disabled = true;
   try {
     $("status").textContent = "Reading notebook…";
-    const nb = await post("/api/notebook", { path: $("path").value });
+    nb = await post("/api/notebook", { path: $("path").value });
     docs = {};
     showCode(nb.cells);
     render();
     $("status").textContent = nb.name + ": " + nb.cells.length + " cells. Generating…";
-    await Promise.all(Object.keys(AUDIENCES).map(async audience => {
-      try { docs[audience] = await post("/api/generate", { name: nb.name, source: nb.source, audience }); }
-      catch (e) { docs[audience] = { error: e.message }; }
-      render();
-    }));
-    const failed = Object.values(docs).filter(d => d.error).length;
-    $("status").textContent = nb.name + ": " + (failed ? failed + " document(s) failed." : "all documents ready.");
+    await Promise.all(Object.keys(AUDIENCES).map(write));
   } catch (e) {
     $("status").textContent = e.message;
   } finally {
