@@ -29,6 +29,8 @@ def test_static_hints_find_the_reset_tolerance_and_dead_limit():
     hints = "\n".join(harness.static_hints(SOURCE))
     assert "TOL is assigned different constants: 0.5 at L33, 5.0 at L361" in hints
     assert "MAX_WO (L34) is never used" in hints
+    assert "notify_ar is not defined in this file" in hints
+    assert "nrm is not defined" not in hints and "len is not defined" not in hints
 
 
 def cite(start, end, quote):
