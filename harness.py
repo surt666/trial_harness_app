@@ -62,7 +62,7 @@ def static_hints(source):
     known |= {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
     known |= {(a.asname or a.name).split(".")[0] for n in ast.walk(tree)
               if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
-    return hints + [f"{n} is not defined in this file, so what it does is unknown"
+    return hints + [f"{n} is not defined in this file; it comes from a library, the platform or another notebook"
                     for n in sorted(used - known - set(dir(builtins)))]
 
 
