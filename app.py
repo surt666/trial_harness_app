@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
-from openai import OpenAI, OpenAIError
+from openai import APIStatusError, OpenAI, OpenAIError
 from pydantic import BaseModel
 
 import harness
@@ -36,7 +36,7 @@ def complete(system, prompt):
     if missing:
         raise harness.LLMError(f"Set {', '.join(missing)} in .env (see .env.example), then restart")
     client = OpenAI(base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"],
-                    timeout=180, max_retries=4)
+                    timeout=180, max_retries=1)  # free tiers count requests per day
     reply = client.chat.completions.create(
         model=os.environ["LLM_MODEL"],
         messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
@@ -66,6 +66,8 @@ def notebook(req: NotebookPath):
 def generate(job: Job):
     try:
         doc = harness.generate(job.source, job.audience, complete)
+    except APIStatusError as e:
+        raise HTTPException(502, f"The LLM provider answered {e.status_code}: {e.response.text[:600]}")
     except (harness.LLMError, OpenAIError) as e:
         raise HTTPException(502, str(e))
     folder = Path("output") / re.sub(r"[^\w-]", "_", Path(job.name).stem)
