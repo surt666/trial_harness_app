@@ -5,6 +5,8 @@ import re
 from collections import defaultdict
 from itertools import pairwise
 
+from pydantic import BaseModel
+
 HEADER = "# Databricks notebook source"
 CELL_MARK = "# COMMAND ----------"
 
@@ -54,3 +56,56 @@ def static_hints(source):
         for name, found in constants.items() if len({v for _, v in found}) > 1
     ]
     return hints + [f"{n} (L{l}) is never used in this file" for n, l in defined.items() if n not in used]
+
+
+class Citation(BaseModel):
+    start: int
+    end: int
+    quote: str
+
+
+class Claim(BaseModel):
+    id: int = 0
+    section: str
+    text: str
+    citations: list[Citation]
+
+
+class Draft(BaseModel):
+    claims: list[Claim]
+
+
+class Verdict(BaseModel):
+    id: int
+    supported: bool
+    reason: str = ""
+
+
+class Verdicts(BaseModel):
+    verdicts: list[Verdict]
+
+
+def squash(text):
+    return " ".join(text.split())
+
+
+def locate(citation, source, cells):
+    """Return the citation as verified {cell, start, end, quote}; raise ValueError if the code is not there."""
+    lines = source.split("\n")
+    raw = re.sub(r"(?m)^L\d+\| ?", "", citation.quote).strip()
+    quote = squash(raw)
+    if len(quote) < 6:
+        raise ValueError(f"quote {quote!r} is too short to prove anything")
+    start, end = citation.start, citation.end
+    in_range = 1 <= start <= end <= len(lines)
+    if not in_range or quote not in squash("\n".join(lines[start - 1:end])):
+        # Right quote, wrong line numbers: fix it only when there is a single possible place.
+        size = raw.count("\n") + 1
+        hits = [i for i in range(len(lines)) if quote in squash("\n".join(lines[i:i + size]))]
+        if len(hits) != 1:
+            raise ValueError(f"quote {quote!r} is not at L{start}-L{end}")
+        start, end = hits[0] + 1, min(hits[0] + size, len(lines))
+    for cell in cells:
+        if cell["start"] <= start and end <= cell["end"]:
+            return {"cell": cell["n"], "start": start, "end": end, "quote": raw}
+    raise ValueError(f"L{start}-L{end} is not inside one cell")

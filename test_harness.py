@@ -26,3 +26,15 @@ def test_static_hints_find_the_reset_tolerance_and_dead_limit():
     hints = "\n".join(harness.static_hints(SOURCE))
     assert "TOL is assigned different constants: 0.5 at L33, 5.0 at L361" in hints
     assert "MAX_WO (L34) is never used" in hints
+
+
+def cite(start, end, quote):
+    return harness.locate(harness.Citation(start=start, end=end, quote=quote), SOURCE, CELLS)
+
+
+def test_citation_must_match_the_code():
+    assert cite(361, 361, "TOL = 5.0")["cell"] == next(c["n"] for c in CELLS if c["start"] <= 361 <= c["end"])
+    assert cite(1, 2, "MAX_WO = 250.0")["start"] == 34  # wrong lines, unique quote: corrected
+    for bad in [(33, 33, "TOL = 9.9"), (33, 33, "T"), (33, 48, "TOL = 0.5"), (999, 999, "import re, os")]:
+        with pytest.raises(ValueError):
+            cite(*bad)
