@@ -36,7 +36,7 @@ def complete(system, prompt):
     if missing:
         raise harness.LLMError(f"Set {', '.join(missing)} in .env (see .env.example), then restart")
     client = OpenAI(base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"],
-                    timeout=180, max_retries=1)  # free tiers count requests per day
+                    timeout=float(os.getenv("LLM_TIMEOUT", "180")), max_retries=1)  # free tiers count requests per day
     reply = client.chat.completions.create(
         model=os.environ["LLM_MODEL"],
         messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
