@@ -46,6 +46,8 @@ Change `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env`. Any provider wit
 ## Limits
 
 - The quote check proves that the code exists. That the claim is *true* rests on a model's judgement, and by default it is the same model that wrote it.
+- That judgement is weak on small models. On the sample notebook, `gemini-3.6-flash` approved its own claim that payments go "first-in-first-out", although the code pays the largest invoice first (cell 26, L320). Read the documents before relying on them.
+- Generating all three documents takes at least 6 requests, more with repairs. Gemini's free tier allowed 20 per model per day in December 2026.
 - The checks cannot tell what is missing from a document.
 - A notebook must fit in the model's context window.
 - Only Databricks `.py` notebooks are supported.
