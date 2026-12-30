@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
-from openai import APIStatusError, OpenAI, OpenAIError
+from openai import APIStatusError, OpenAI, OpenAIError, omit
 from pydantic import BaseModel
 
 import harness
@@ -41,6 +41,7 @@ def complete(system, prompt):
         model=os.environ["LLM_MODEL"],
         messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
         response_format={"type": "json_object"},
+        reasoning_effort=os.getenv("LLM_REASONING_EFFORT") or omit,  # pyright: ignore[reportArgumentType]
     )
     return reply.choices[0].message.content or ""
 

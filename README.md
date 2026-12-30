@@ -23,7 +23,7 @@ Run the tests with `uv run pytest`. They need no API key.
 
 ## Switch provider
 
-Change `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env`. Any provider with an OpenAI-compatible API that supports JSON output should work, including a local Ollama or llama.cpp server. Raise `LLM_TIMEOUT` (seconds per request, default 180) for slow local models. The notebook's code is sent to that provider, so use a local model for confidential code.
+Change `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env`. Any provider with an OpenAI-compatible API that supports JSON output should work, including a local Ollama or llama.cpp server. Raise `LLM_TIMEOUT` (seconds per request, default 180) for slow local models, and set `LLM_REASONING_EFFORT=none` if a model never stops thinking. The notebook's code is sent to that provider, so use a local model for confidential code.
 
 ## How a claim gets published
 
