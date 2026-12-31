@@ -33,6 +33,11 @@ For `cash_application_engine.py`, written with `claude-opus-5-6`:
 
 More screenshots: [developer](screenshots/developer.png), [AI agent](screenshots/agent.png).
 
+Two more examples, on public tutorial notebooks from 2016 that the prompts were tried on:
+
+- [Databricks Data Import](<Databricks Data Import.py>): [manager](output/Databricks_Data_Import/manager.md), [developer](output/Databricks_Data_Import/developer.md), [AI agent](output/Databricks_Data_Import/agent.md)
+- [Movie Recommendations with MLlib](<Movie Recommendations with MLlib.py>): [manager](output/Movie_Recommendations_with_MLlib/manager.md), [developer](output/Movie_Recommendations_with_MLlib/developer.md), [AI agent](output/Movie_Recommendations_with_MLlib/agent.md)
+
 ## Model comparison
 
 One run per model on the sample notebook, so some differences are chance. Three numbers are manager / developer / coding agent.
