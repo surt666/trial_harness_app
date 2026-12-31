@@ -1,0 +1,37 @@
+# cash_application_engine.py: For a manager
+
+## What it does
+
+- The notebook takes customer payments received in the bank and matches them to unpaid customer invoices. It works from files of bank receipts and open invoices. ([cell 6, L48](notebook.py#L48), [cell 8, L67](notebook.py#L67), [cell 30, L372](notebook.py#L372))
+- When more than half a US cent of a payment is left over after matching, the remainder is recorded as unapplied if the customer is known, or as held in suspense if not. This does not hold when the payment's currency has no exchange rate: its US dollar value is then blank, so no leftover is recorded. ([cell 30, L378-L380](notebook.py#L378-L380), [cell 30, L381-L382](notebook.py#L381-L382), [cell 18, L185-L187](notebook.py#L185-L187))
+- In a live run it saves three results: how each payment was used, what remains owed on each invoice, and a summary of unpaid balances by how overdue they are. ([cell 37, L459](notebook.py#L459), [cell 38, L474](notebook.py#L474), [cell 39, L486](notebook.py#L486))
+- It prepares a summary of suspense, unapplied money and write-offs. The summary also lists key customers with more than 10,000 US dollars unapplied. ([cell 43, L527-L529](notebook.py#L527-L529), [cell 40, L490-L492](notebook.py#L490-L492), [cell 43, L531](notebook.py#L531))
+
+## How a run works
+
+- Unless someone changes the setting, a run is a trial and the three results are not saved. The summary is still handed over for notification and the run is still logged, so people could mistake trial figures for final ones. ([cell 3, L21](notebook.py#L21), [cell 37, L458-L462](notebook.py#L458-L462), [cell 43, L532](notebook.py#L532), [cell 44, L536](notebook.py#L536))
+- The user can process all companies or just one, and can choose the run date. If no date is given, today's date is used. ([cell 3, L20](notebook.py#L20), [cell 3, L25-L26](notebook.py#L25-L26))
+- To decide who paid, the notebook first uses a manual correction, then an invoice number found in the payment text, and finally the payer's name. ([cell 14, L137](notebook.py#L137))
+- Payments are handled from the earliest bank date to the latest. Earlier payments therefore get first call on the open invoices. ([cell 30, L367-L368](notebook.py#L367-L368))
+- Each payment goes first to the invoices it quotes. If none of those could be used and the customer is known, the notebook looks for an invoice of almost exactly the same value. ([cell 30, L372-L374](notebook.py#L372-L374), [cell 26, L305](notebook.py#L305))
+- If more than 5 US dollars is still left and the customer is known, it is spread over other open invoices. Smaller leftovers are not spread and stay unapplied. ([cell 29, L361](notebook.py#L361), [cell 30, L375-L376](notebook.py#L375-L376))
+
+## Rules that affect money
+
+- If a payment leaves 5 US dollars or less owing on an invoice, that balance is written off automatically. An earlier limit of 0.50 is replaced by 5 before matching starts, so ten times more per invoice can be given up than the first setting suggests. ([cell 4, L33](notebook.py#L33), [cell 29, L361](notebook.py#L361), [cell 26, L333-L335](notebook.py#L333-L335))
+- A write-off maximum of 250 is stated, but the write-off step checks only the small per-invoice limit. Nobody should rely on the 250 figure as a control on total write-offs. ([cell 4, L34](notebook.py#L34), [cell 26, L330-L335](notebook.py#L330-L335))
+- Customers with the same parent are treated as one group when money is matched by amount or spread. One customer's payment can therefore settle a related customer's invoice. ([cell 9, L81](notebook.py#L81), [cell 26, L305](notebook.py#L305), [cell 26, L319](notebook.py#L319))
+- Some receipts are left out before matching: zero or negative amounts, dates after the run date or unreadable dates, and bank accounts not on the fixed list. That money appears in neither the matched nor the unapplied totals, so reported cash can be lower than the bank's. ([cell 7, L57-L60](notebook.py#L57-L60), [cell 7, L60](notebook.py#L60), [cell 4, L36](notebook.py#L36))
+- Invoices of two named customers are always removed, but this step does not remove their payments. Their invoices cannot be settled here and are missing from the unpaid balance results. ([cell 4, L37](notebook.py#L37), [cell 8, L72](notebook.py#L72))
+- Payments and invoices are converted to US dollars before matching, using the most recent exchange rate in the file for each currency. The rate on the day the customer paid is not used, because that step is switched off. ([cell 16, L172-L173](notebook.py#L172-L173), [cell 18, L185-L187](notebook.py#L185-L187), [cell 18, L191](notebook.py#L191))
+
+## What could go wrong
+
+- A live run for one company replaces the saved payment and invoice results for all companies. The other companies' results would disappear from those tables, leaving finance with incomplete figures until a full run is done. ([cell 7, L61-L62](notebook.py#L61-L62), [cell 8, L73-L74](notebook.py#L73-L74), [cell 37, L459](notebook.py#L459), [cell 38, L474](notebook.py#L474))
+- The spreading step is labelled as oldest first, but it actually pays the largest invoices first. Old small invoices can stay open, which could make overdue debt look worse and lead to customers being chased for the wrong items. ([cell 26, L320](notebook.py#L320), [cell 26, L327](notebook.py#L327))
+- Disputed invoices are protected when money is matched by amount or spread, but not when the payment quotes the invoice number. A contested invoice could be marked as paid while the disagreement with the customer is still open. ([cell 26, L289-L299](notebook.py#L289-L299), [cell 26, L305](notebook.py#L305), [cell 26, L319](notebook.py#L319))
+- If several customers share a payer name, the notebook keeps one of them without any rule for choosing, and only counts such shared names. When the name decides the match, money could be credited to the wrong customer and the real payer chased for a paid bill. ([cell 13, L128-L129](notebook.py#L128-L129), [cell 19, L202](notebook.py#L202))
+- If a payment's currency has no exchange rate and the payment quotes no usable invoice, it gets no result line at all, not even as unapplied, so real cash could be missing from the saved results. The run prints a count of payments with missing rates, but that step does not stop it or correct the problem. ([cell 18, L185-L187](notebook.py#L185-L187), [cell 26, L305](notebook.py#L305), [cell 30, L372-L378](notebook.py#L372-L378), [cell 18, L192](notebook.py#L192))
+- The comparison of each company's recorded cash with its bank receipts happens after a live run has already saved the payment results, and a difference only prints a message. A run that reaches the end still reports "ok", so unbalanced figures could be used unless someone reads that message. ([cell 37, L458-L459](notebook.py#L458-L459), [cell 41, L505-L508](notebook.py#L505-L508), [cell 47, L551](notebook.py#L551))
+- Each live run adds a new overdue-balance summary without removing an earlier one for the same date. Repeating a run could double the overdue debt shown in any report that adds up all the entries. ([cell 39, L483-L486](notebook.py#L483-L486))
+- When a payment quotes an invoice number, the notebook does not check that the invoice belongs to the identified customer, even after a manual correction. A mistyped number could clear another customer's debt and leave the payer's own invoice open. ([cell 14, L137](notebook.py#L137), [cell 26, L289-L299](notebook.py#L289-L299), [cell 30, L372](notebook.py#L372))

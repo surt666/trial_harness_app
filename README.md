@@ -21,6 +21,18 @@ Documents are saved in `output/<notebook name>/`, next to a copy of the notebook
 
 Run the tests with `uv run pytest`. They need no API key.
 
+## Generated documents
+
+For `cash_application_engine.py`, written with `claude-opus-5-6`:
+
+- [For a manager](output/cash_application_engine/manager.md)
+- [For a new developer](output/cash_application_engine/developer.md)
+- [For an AI coding agent](output/cash_application_engine/agent.md)
+
+![A citation clicked in the manager document](screenshots/manager.png)
+
+More screenshots: [developer](screenshots/developer.png), [AI agent](screenshots/agent.png).
+
 ## Switch provider
 
 Change `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env`. Any provider with an OpenAI-compatible API that supports JSON schema output (`response_format: json_schema`) should work, including a local Ollama or llama.cpp server. Raise `LLM_TIMEOUT` (seconds per request, default 180) for slow local models, and set `LLM_REASONING_EFFORT=none` if a model never stops thinking. The notebook's code is sent to that provider, so use a local model for confidential code.
