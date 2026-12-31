@@ -1,0 +1,14 @@
+<section id="left" aria-label="Documents">
+  <div id="tabs" role="group" aria-label="Choose a document">
+    {% for audience, spec in audiences.items() %}
+    <input type="radio" name="tab" id="tab-{{ audience }}" {{ "checked" if loop.first }}>
+    <label for="tab-{{ audience }}">{{ spec.title }}</label>
+    {% endfor %}
+  </div>
+  {% for audience in audiences %}
+  <article id="doc-{{ audience }}" hx-post="/documents/{{ id }}/{{ audience }}" hx-trigger="load" aria-live="polite">
+    <p>Writing and checking this document. This can take a few minutes.</p>
+  </article>
+  {% endfor %}
+</section>
+<section id="code" aria-label="Notebook code" tabindex="0">{% include "code.html" %}</section>

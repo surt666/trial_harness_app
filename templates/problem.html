@@ -1,0 +1,4 @@
+<p class="problem" role="alert">{{ message }}</p>
+{% if retry %}
+<button hx-post="{{ retry }}" hx-target="closest article" hx-disabled-elt="this">Try again <span class="htmx-indicator">(working…)</span></button>
+{% endif %}

@@ -1,0 +1,9 @@
+{% for cell in cells %}
+<div class="cell">
+  <h3>Cell {{ cell.n }} · {{ cell.kind }}</h3>
+  {% for line in cell.lines %}
+  {% set n = cell.start + loop.index0 %}
+  <div class="row{{ " hit" if start <= n <= end }}" id="L{{ n }}"><span>{{ n }}</span>{{ line or " " }}</div>
+  {% endfor %}
+</div>
+{% endfor %}

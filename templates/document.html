@@ -1,0 +1,23 @@
+{% for section in doc.sections %}
+<h2>{{ section.heading }}</h2>
+{% if section.claims %}
+<ul>
+  {% for claim in section.claims %}
+  <li>{{ claim.text }}
+    {% for c in claim.citations %}
+    <button class="cite" title="{{ c.quote }}" hx-get="/code/{{ id }}?start={{ c.start }}&amp;end={{ c.end }}" hx-target="#code" hx-swap="innerHTML show:#L{{ c.start }}:top">cell {{ c.cell }} · {{ line_range(c, "–") }}</button>
+    {% endfor %}
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>No claim in this section passed the checks.</p>
+{% endif %}
+{% endfor %}
+{% if doc.rejected %}
+<details>
+  <summary>{{ doc.rejected | length }} claim(s) left out: failed the citation checks</summary>
+  <ul>{% for r in doc.rejected %}<li>{{ r.text }} — {{ r.reason }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+<p><small>Saved to {{ saved }}</small></p>

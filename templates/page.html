@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notebook explainer</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/htmx.min.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Notebook explainer</h1>
+  <form hx-post="/notebook" hx-target="main" hx-disabled-elt="find button">
+    <label for="path">Notebook path</label>
+    <input id="path" name="path" required placeholder="/path/to/notebook.py">
+    <button>Generate documents</button>
+  </form>
+  <p>Enter the path to a Databricks notebook to get three documents about it. Its code is sent to the LLM provider set in .env.</p>
+</header>
+<main></main>
+</body>
+</html>
