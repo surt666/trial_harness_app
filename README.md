@@ -33,6 +33,24 @@ For `cash_application_engine.py`, written with `claude-opus-5-6`:
 
 More screenshots: [developer](screenshots/developer.png), [AI agent](screenshots/agent.png).
 
+## Model comparison
+
+One run per model on the sample notebook, so some differences are chance.
+
+| | Opus 5.6 | Sonnet 5.6 | Qwen 3.8 27B (local) |
+|---|---|---|---|
+| Claims published | 94 | 82 | 31 |
+| Claims left out | 1 | 1 | 7 |
+| Disputed invoices can still be paid (L292) | found | found | missed |
+| A one-company run overwrites all companies (L459) | found | found | missed |
+| "FIFO" pays the largest invoice first (L320) | found | found | sort order only |
+
+- **Opus** has the most specific checks for the developer and the coding agent.
+- **Sonnet** is shorter and found a risk Opus missed: customers missing from the customer file share one blank group, so one can pay another's invoice (L142, L281).
+- **Qwen** is mostly accurate but thin. Six of its seven rejected claims failed the quote check on multi-line quotes, where it wrote `\n` as text.
+
+The Opus documents are the ones above. The others are in `comparisons/`: [Sonnet](comparisons/claude-sonnet-5-6), [Qwen](comparisons/qwen3.8-27b-local) and [an earlier Opus run](comparisons/claude-opus-5-6).
+
 ## Switch provider
 
 Change `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env`. Any provider with an OpenAI-compatible API that supports JSON schema output (`response_format: json_schema`) should work, including a local Ollama or llama.cpp server. Raise `LLM_TIMEOUT` (seconds per request, default 180) for slow local models, and set `LLM_REASONING_EFFORT=none` if a model never stops thinking. The notebook's code is sent to that provider, so use a local model for confidential code.

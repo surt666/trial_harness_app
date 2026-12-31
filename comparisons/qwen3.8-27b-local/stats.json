@@ -1,0 +1,51 @@
+{
+ "model": "qwen3.8-27b",
+ "manager": {
+  "seconds": 141,
+  "calls": 4,
+  "claims": 7,
+  "rejected": [
+   {
+    "text": "After linking money to customers, the system applies the receipts to open invoices, starting with invoices that have an exact matching balance, then the largest remaining balances, and finally writing off tiny leftovers that are too small to matter.",
+    "reason": "quote 'rem = apply_ref(rid, rem, x.refs, lines)\\\\n if len(lines) == n0 and pd.notnull(x.cust):\\\\n rem = apply_exact(rid, rem, x.pool, lines)\\\\n if rem > TOL and pd.notnull(x.cust):\\\\n rem = apply_fifo(rid, rem, x.pool, lines)' is not at L372-L376"
+   },
+   {
+    "text": "Any money that cannot be matched to a customer is set aside as \"unapplied\" or \"suspense,\" meaning it sits in a holding area until a person reviews it and decides where it belongs.",
+    "reason": "quote 'if rem > 0.005:\\\\n if pd.notnull(x.cust):\\\\n lines.append([rid, \"UNAPP\", None, rem])\\\\n else:\\\\n lines.append([rid, \"SUSP\", None, rem])' is not at L378-L382"
+   },
+   {
+    "text": "The notebook has a safety switch: if it is set to \"dry run\" mode, it performs all the matching and calculations but does not save the results to the company's official records.",
+    "reason": "quote 'if dry == \"N\":\\\\n out.write.format(\"delta\").mode(\"overwrite\").option(\"overwriteSchema\", \"true\").saveAsTable(tgt)\\\\n print(\"written\", out.count())' is not at L458-L460"
+   },
+   {
+    "text": "At the end of a run, the system sends a summary message to the accounts receivable team listing how many receipts were matched, how many are stuck in suspense, and the total value of small write-offs.",
+    "reason": "quote 'h = \"<h3>Cash app run \" + run_dt + \"</h3>\"\\\\nh += \"<p>receipts: \" + str(len(rp)) + \" | lines: \" + str(len(ln)) + \"</p>\"\\\\nh += \"<p>suspense: \" + str(len(susp)) + \" (\" + str(round(susp.amt_usd.sum(), 2)) + \" USD)</p>\"\\\\nh += \"<p>unapplied: \" + str(len(unap)) + \" (\" + str(round(unap.amt_usd.sum(), 2)) + \" USD)</p>\"\\\\nh += \"<p>write offs: \" + str(len(wo)) + \" (\" + str(round(wo.amt_usd.sum(), 2)) + \" USD)</p>\"\\\\nh += susp[[\"rcpt_id\", \"payer_nm\", \"ccy\", \"amt_rc\"]].to_html(index=False)\\\\nh += rv_h\\\\nnotify_ar(h)' is not at L525-L532"
+   },
+   {
+    "text": "Invoices that have been marked as disputed by a customer are automatically excluded from the matching process, so the system will not apply new payments to them until the dispute is resolved.",
+    "reason": "quote 'if q[\"dispute\"] == 1:\\\\n continue' is not at L254-L255"
+   },
+   {
+    "text": "When applying a receipt to an invoice, the system will only take the amount needed to settle the invoice; if the receipt is larger than the invoice, the leftover amount is carried forward to the next invoice.",
+    "reason": "quote 'a = min(rem, bal[d])\\\\n bal[d] = bal[d] - a\\\\n rem = rem - a' is not at L296-L298"
+   }
+  ]
+ },
+ "developer": {
+  "seconds": 105,
+  "calls": 2,
+  "claims": 14,
+  "rejected": []
+ },
+ "agent": {
+  "seconds": 101,
+  "calls": 3,
+  "claims": 10,
+  "rejected": [
+   {
+    "text": "The variable TOL is assigned the value 0.5 at L33, which is used as the threshold for writing off small balances in do_wo (L333), but is subsequently overwritten with the value 5.0 at L361.",
+    "reason": "The code at L33 assigns TOL = 0.5 and at L361 assigns TOL = 5.0. The function do_wo is defined at L330 and references TOL at L333. The main allocation loop runs at L368, which is after L361. Therefore, during the execution of the allocation loop (and thus do_wo), TOL holds the value 5.0, not 0.5. The claim that TOL is used as 0.5 in do_wo is factually incorrect regarding the value used at runtime."
+   }
+  ]
+ }
+}
