@@ -91,8 +91,8 @@ def static_hints(source):
     """Facts Python's parser can prove, so the model does not have to spot them."""
     try:
         tree = ast.parse(source)
-    except SyntaxError:
-        return []
+    except SyntaxError as e:
+        return [f"This file is not valid Python 3 (L{e.lineno}: {e.msg}), so names and constants were not analysed"]
     nodes = list(ast.walk(tree))
     names = [n for n in nodes if isinstance(n, ast.Name)]
     used = {n.id for n in names if isinstance(n.ctx, ast.Load)}

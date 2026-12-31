@@ -48,7 +48,9 @@ def test_static_hints():
     assert "alloc_by_aging (L242) is never used in this file" in hints
     undefined = {h.split()[0] for h in hints if "not defined" in h}
     assert {"notify_ar", "spark"} <= undefined and not {"nrm", "len", "F"} & undefined
-    assert harness.static_hints("def broken(") == []
+    assert harness.static_hints("x = 1\nprint x") == [
+        "This file is not valid Python 3 (L2: Missing parentheses in call to 'print'. Did you mean print(...)?), "
+        "so names and constants were not analysed"]
 
 
 # checking claims
