@@ -1,123 +1,26 @@
-"""Turns a Databricks notebook into documents whose every claim is checked against the code."""
+"""Turns a Databricks notebook into documents whose every claim is checked against the code.
+
+Everything here is a pure function on plain data, except ask, review and generate:
+those call the model, through the complete(system, prompt) function they are given.
+"""
 
 import ast
 import builtins
+import json
 import re
-from collections import defaultdict
 from itertools import pairwise
+from typing import NotRequired, TypedDict
 
-from pydantic import BaseModel, ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 HEADER = "# Databricks notebook source"
 CELL_MARK = "# COMMAND ----------"
 
-
-def parse_cells(source):
-    """Split on Databricks markers; line numbers are 1-based positions in the file."""
-    lines = source.split("\n")
-    if lines[0].strip() != HEADER:
-        raise ValueError(f"Not a Databricks notebook: line 1 must be '{HEADER}'")
-    marks = [0, *(i for i, l in enumerate(lines) if l.strip() == CELL_MARK), len(lines)]
-    cells = []
-    for before, after in pairwise(marks):
-        body = [i for i in range(before + 1, after) if lines[i].strip()]
-        if body:
-            magic = re.match(r"# MAGIC %(\w+)", lines[body[0]])
-            cells.append({
-                "n": len(cells) + 1,
-                "kind": magic[1] if magic else "python",
-                "start": body[0] + 1,
-                "end": body[-1] + 1,
-                "lines": lines[body[0]:body[-1] + 1],
-            })
-    return cells
-
-
-def static_hints(source):
-    """Facts the parser can prove, so the model does not have to spot them."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return []
-    constants, defined, used = defaultdict(list), {}, set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            used.add(node.id)
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef):
-            defined[node.name] = node.lineno
-        elif isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    defined.setdefault(target.id, node.lineno)
-                    if isinstance(node.value, ast.Constant):
-                        constants[target.id].append((node.lineno, node.value.value))
-    hints = [
-        f"{name} is assigned different constants: " + ", ".join(f"{v!r} at L{l}" for l, v in found)
-        for name, found in constants.items() if len({v for _, v in found}) > 1
-    ]
-    hints += [f"{n} (L{l}) is never used in this file" for n, l in defined.items() if n not in used]
-    known = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)}
-    known |= {n.arg for n in ast.walk(tree) if isinstance(n, ast.arg)}
-    known |= {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
-    known |= {(a.asname or a.name).split(".")[0] for n in ast.walk(tree)
-              if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
-    return hints + [f"{n} is not defined in this file; it comes from a library, the platform or another notebook"
-                    for n in sorted(used - known - set(dir(builtins)))]
-
-
-class Citation(BaseModel):
-    start: int
-    end: int
-    quote: str
-
-
-class Claim(BaseModel):
-    id: int = 0
-    section: str
-    text: str
-    citations: list[Citation]
-
-
-class Draft(BaseModel):
-    claims: list[Claim]
-
-
-class Verdict(BaseModel):
-    id: int
-    supported: bool
-    reason: str = ""
-
-
-class Verdicts(BaseModel):
-    verdicts: list[Verdict]
-
-
-def squash(text):
-    return " ".join(text.split())
-
-
-def locate(citation, source, cells):
-    """Return the citation as verified {cell, start, end, quote}; raise ValueError if the code is not there."""
-    lines = source.split("\n")
-    raw = re.sub(r"(?m)^L\d+\| ?", "", citation.quote).strip()
-    quote = squash(raw)
-    if len(quote) < 6:
-        raise ValueError(f"quote {quote!r} is too short to prove anything")
-    start, end = citation.start, citation.end
-    in_range = 1 <= start <= end <= len(lines)
-    if not in_range or quote not in squash("\n".join(lines[start - 1:end])):
-        # Right quote, wrong line numbers: fix it only when there is a single possible place.
-        size = raw.count("\n") + 1
-        hits = [i for i in range(len(lines)) if quote in squash("\n".join(lines[i:i + size]))]
-        if len(hits) != 1:
-            raise ValueError(f"quote {quote!r} is not at L{start}-L{end}")
-        start, end = hits[0] + 1, min(hits[0] + size, len(lines))
-    for cell in cells:
-        if cell["start"] <= start and end <= cell["end"]:
-            return {"cell": cell["n"], "start": start, "end": end, "quote": raw}
-    raise ValueError(f"L{start}-L{end} is not inside one cell")
-
+Citation = TypedDict("Citation", {"start": int, "end": int, "quote": str})
+Claim = TypedDict("Claim", {"id": NotRequired[int], "section": str, "text": str, "citations": list[Citation]})
+Verdict = TypedDict("Verdict", {"id": int, "supported": bool, "reason": NotRequired[str]})
+DRAFT = TypeAdapter(TypedDict("Draft", {"claims": list[Claim]}))
+VERDICTS = TypeAdapter(TypedDict("Verdicts", {"verdicts": list[Verdict]}))
 
 AUDIENCES = {
     "manager": {
@@ -162,100 +65,228 @@ Mark it unsupported if any part is wrong, exaggerated or not shown by the cited 
 facts it relies on are. Return JSON only: {"verdicts": [{"id": 1, "reason": "...", "supported": true}]}, one per claim."""
 
 
-class LLMError(Exception):
-    pass
+# --- reading the notebook ---
 
+def make_cell(n, lines, body):
+    """body holds the 0-based positions of the cell's non-blank lines."""
+    first, last = body[0], body[-1]
+    magic = re.match(r"# MAGIC %(\w+)", lines[first])
+    return {"n": n, "kind": magic[1] if magic else "python",
+            "start": first + 1, "end": last + 1, "lines": lines[first:last + 1]}
+
+
+def parse_cells(source):
+    """Split on Databricks markers; line numbers are 1-based positions in the file."""
+    lines = source.split("\n")
+    if lines[0].strip() != HEADER:
+        raise ValueError(f"Not a Databricks notebook: line 1 must be '{HEADER}'")
+    marks = [0, *(i for i, line in enumerate(lines) if line.strip() == CELL_MARK), len(lines)]
+    bodies = ([i for i in range(a + 1, b) if lines[i].strip()] for a, b in pairwise(marks))
+    return [make_cell(n, lines, body) for n, body in enumerate(filter(None, bodies), 1)]
+
+
+def static_hints(source):
+    """Facts Python's parser can prove, so the model does not have to spot them."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    nodes = list(ast.walk(tree))
+    names = [n for n in nodes if isinstance(n, ast.Name)]
+    used = {n.id for n in names if isinstance(n.ctx, ast.Load)}
+    assigned = [(t.id, node) for node in tree.body if isinstance(node, ast.Assign)
+                for t in node.targets if isinstance(t, ast.Name)]
+    constants = [(name, node.lineno, node.value.value) for name, node in assigned if isinstance(node.value, ast.Constant)]
+    functions = [(n.name, n) for n in tree.body if isinstance(n, ast.FunctionDef)]
+    # Reversed, so that the first definition of a name wins.
+    first_line = {name: node.lineno for name, node in reversed([*assigned, *functions])}
+    known = (
+        {n.id for n in names if not isinstance(n.ctx, ast.Load)}
+        | {n.arg for n in nodes if isinstance(n, ast.arg)}
+        | {n.name for n in nodes if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+        | {(a.asname or a.name).split(".")[0] for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
+        | set(dir(builtins))
+    )
+    reassigned = [
+        f"{name} is assigned different constants: " + ", ".join(f"{v!r} at L{line}" for n, line, v in constants if n == name)
+        for name in dict.fromkeys(n for n, _, _ in constants)
+        if len({v for n, _, v in constants if n == name}) > 1
+    ]
+    unused = [f"{name} (L{line}) is never used in this file"
+              for name, line in sorted(first_line.items(), key=lambda item: item[1]) if name not in used]
+    undefined = [f"{name} is not defined in this file; it comes from a library, the platform or another notebook"
+                 for name in sorted(used - known)]
+    return reassigned + unused + undefined
+
+
+# --- checking claims; a check returns (value, None) or (None, problem) ---
+
+def squash(text):
+    return " ".join(text.split())
+
+
+def locate(citation, source, cells):
+    """Find the quoted code and return the citation with its cell and verified lines."""
+    lines = source.split("\n")
+    raw = re.sub(r"(?m)^L\d+\| ?", "", citation["quote"]).strip()
+    quote, size = squash(raw), raw.count("\n") + 1
+    start, end = citation["start"], citation["end"]
+    if len(quote) < 6:
+        return None, f"quote {quote!r} is too short to prove anything"
+    if not (1 <= start <= end <= len(lines) and quote in squash("\n".join(lines[start - 1:end]))):
+        # Right quote, wrong line numbers: fix it only when there is a single possible place.
+        hits = [i for i in range(len(lines)) if quote in squash("\n".join(lines[i:i + size]))]
+        if len(hits) != 1:
+            return None, f"quote {quote!r} is not at L{start}-L{end}"
+        start, end = hits[0] + 1, min(hits[0] + size, len(lines))
+    cell = next((c["n"] for c in cells if c["start"] <= start and end <= c["end"]), None)
+    if cell is None:
+        return None, f"L{start}-L{end} is not inside one cell"
+    return {"cell": cell, "start": start, "end": end, "quote": raw}, None
+
+
+def verify(claim, sections, source, cells):
+    """Return the claim with located citations."""
+    if claim["section"] not in sections:
+        return None, f"unknown section {claim['section']!r}"
+    if not claim["citations"]:
+        return None, "no citation"
+    located = [locate(c, source, cells) for c in claim["citations"]]
+    problem = next((p for _, p in located if p), None)
+    return (None, problem) if problem else ({**claim, "citations": [c for c, _ in located]}, None)
+
+
+def check_quotes(claims, sections, source, cells):
+    """Split claims into ({id: verified claim}, {id: problem})."""
+    results = {c["id"]: verify(c, sections, source, cells) for c in claims}
+    return ({id: claim for id, (claim, problem) in results.items() if not problem},
+            {id: problem for id, (_, problem) in results.items() if problem})
+
+
+def verdict_problem(verdict):
+    if verdict is None:
+        return "reviewer gave no verdict"
+    return None if verdict["supported"] else verdict.get("reason") or "not supported by the cited code"
+
+
+def apply_verdicts(claims, verdicts):
+    """Split {id: claim} into ({id: supported claim}, {id: problem})."""
+    by_id = {v["id"]: v for v in verdicts}
+    problems = {id: verdict_problem(by_id.get(id)) for id in claims}
+    return ({id: c for id, c in claims.items() if not problems[id]}, {id: p for id, p in problems.items() if p})
+
+
+def merge_repairs(good, bad, fixed, still_bad):
+    return good | fixed, {id: p for id, p in (bad | still_bad).items() if id not in fixed}
+
+
+# --- prompts ---
 
 def number_lines(cells):
-    out = []
-    for cell in cells:
-        out.append(f"--- cell {cell['n']} ({cell['kind']}) ---")
-        out += [f"L{cell['start'] + i}| {line}" for i, line in enumerate(cell["lines"])]
-    return "\n".join(out)
+    return "\n".join(
+        "\n".join([f"--- cell {c['n']} ({c['kind']}) ---", *(f"L{i}| {line}" for i, line in enumerate(c["lines"], c["start"]))])
+        for c in cells)
 
 
-def ask(complete, system, prompt, shape):
-    """Call the model and parse its JSON, giving it one chance to correct a malformed reply."""
-    problem = ""
-    for _ in range(2):
-        reply = complete(system, prompt + problem)
-        try:
-            return shape.model_validate_json(re.sub(r"^\s*```(?:json)?|```\s*$", "", reply))
-        except ValidationError as e:
-            problem = f"\n\nYour previous reply was not valid: {str(e)[:500]}\nReturn only the JSON."
-    raise LLMError("The model did not return valid JSON twice in a row")
+def notebook_context(hints, cells):
+    return f"PROVEN BY STATIC ANALYSIS\n{'\n'.join(hints) or 'none'}\n\nNOTEBOOK\n{number_lines(cells)}"
 
 
-def review(claims, sections, source, cells, listing, hints, complete):
-    """Return ({id: verified claim}, {id: reason it failed})."""
-    good, bad = {}, {}
-    for claim in claims:
-        try:
-            if claim.section not in sections:
-                raise ValueError(f"unknown section {claim.section!r}")
-            if not claim.citations:
-                raise ValueError("no citation")
-            cited = [locate(c, source, cells) for c in claim.citations]
-            good[claim.id] = {"id": claim.id, "section": claim.section, "text": claim.text, "citations": cited}
-        except ValueError as e:
-            bad[claim.id] = str(e)
-    if good:
-        shown = "\n".join(
-            f"{c['id']}. {c['text']}  [cites " + ", ".join(f"L{x['start']}-L{x['end']}" for x in c["citations"]) + "]"
-            for c in good.values()
-        )
-        reply = ask(complete, CHECKER, f"PROVEN BY STATIC ANALYSIS\n{hints}\n\nNOTEBOOK\n{listing}\n\nCLAIMS\n{shown}", Verdicts)
-        verdicts = {v.id: v for v in reply.verdicts}
-        for id in list(good):
-            verdict = verdicts.get(id)
-            if not verdict or not verdict.supported:
-                bad[id] = verdict.reason or "not supported by the cited code" if verdict else "reviewer gave no verdict"
-                del good[id]
-    return good, bad
+def writer_prompt(spec, context):
+    return (f"AUDIENCE\n{spec['brief']}\n\nSECTIONS (use these names exactly, 3-8 claims each)\n"
+            f"{'\n'.join(spec['sections'])}\n\n{context}")
+
+
+def repair_prompt(prompt, claims, bad):
+    failed = "\n".join(f"{json.dumps(c)}\nPROBLEM: {bad[c['id']]}" for c in claims if c["id"] in bad)
+    return (f"{prompt}\n\nThese claims were rejected. Return corrected versions with the same id. "
+            f"Leave out any that cannot be fixed.\n{failed}")
+
+
+def checker_prompt(context, claims):
+    shown = "\n".join(
+        f"{id}. {c['text']}  [cites {', '.join(f'L{x['start']}-L{x['end']}' for x in c['citations'])}]"
+        for id, c in claims.items())
+    return f"{context}\n\nCLAIMS\n{shown}"
+
+
+def strip_fences(reply):
+    return re.sub(r"^\s*```(?:json)?|```\s*$", "", reply)
+
+
+# --- the document ---
+
+def number_claims(claims):
+    return [{**c, "id": i} for i, c in enumerate(claims, 1)]
+
+
+def claims_with_ids(claims, ids):
+    return list({c["id"]: c for c in claims if c.get("id") in ids}.values())
+
+
+def build_document(audience, draft, good, bad):
+    spec = AUDIENCES[audience]
+    ordered = [good[id] for id in sorted(good)]
+    return {
+        "audience": audience,
+        "title": spec["title"],
+        "sections": [{"heading": s, "claims": [c for c in ordered if c["section"] == s]} for s in spec["sections"]],
+        "rejected": [{"text": c["text"], "reason": bad[c["id"]]} for c in draft if c["id"] in bad],
+    }
+
+
+def line_range(citation, dash="-"):
+    start, end = citation["start"], citation["end"]
+    return f"L{start}" if start == end else f"L{start}{dash}L{end}"
+
+
+def claim_markdown(claim):
+    links = ", ".join(f"[cell {c['cell']}, {line_range(c)}](notebook.py#{line_range(c)})" for c in claim["citations"])
+    return f"- {claim['text']} ({links})"
+
+
+def section_markdown(section):
+    claims = [claim_markdown(c) for c in section["claims"]] or ["_No claim in this section passed the checks._"]
+    return "\n".join([f"## {section['heading']}", "", *claims])
+
+
+def to_markdown(doc, name):
+    left_out = [f"---\n\n{len(doc['rejected'])} claim(s) were left out because they failed the citation checks."]
+    parts = [f"# {name}: {doc['title']}", *map(section_markdown, doc["sections"]), *(left_out if doc["rejected"] else [])]
+    return "\n\n".join(parts) + "\n"
+
+
+# --- talking to the model ---
+
+def ask(complete, system, prompt, shape, retries=1):
+    """Call the model and parse its JSON, letting it correct a malformed reply."""
+    try:
+        return shape.validate_json(strip_fences(complete(system, prompt)))
+    except ValidationError as e:
+        if not retries:
+            raise RuntimeError("The model did not return valid JSON twice in a row") from e
+        problem = f"\n\nYour previous reply was not valid: {str(e)[:500]}\nReturn only the JSON."
+        return ask(complete, system, prompt + problem, shape, retries - 1)
+
+
+def review(claims, sections, source, cells, context, complete):
+    """Split claims into ({id: verified claim}, {id: problem})."""
+    quoted, misquoted = check_quotes(claims, sections, source, cells)
+    if not quoted:
+        return {}, misquoted
+    verdicts = ask(complete, CHECKER, checker_prompt(context, quoted), VERDICTS)["verdicts"]
+    supported, unsupported = apply_verdicts(quoted, verdicts)
+    return supported, misquoted | unsupported
 
 
 def generate(source, audience, complete):
     spec, cells = AUDIENCES[audience], parse_cells(source)
-    listing = number_lines(cells)
-    hints = "\n".join(static_hints(source)) or "none"
-    prompt = (f"AUDIENCE\n{spec['brief']}\n\nSECTIONS (use these names exactly, 3-8 claims each)\n"
-              + "\n".join(spec["sections"]) + f"\n\nPROVEN BY STATIC ANALYSIS\n{hints}\n\nNOTEBOOK\n{listing}")
-
-    claims = ask(complete, WRITER, prompt, Draft).claims
-    for i, claim in enumerate(claims, 1):
-        claim.id = i
-    good, bad = review(claims, spec["sections"], source, cells, listing, hints, complete)
-    if bad:
-        failed = "\n".join(f"{c.model_dump_json()}\nPROBLEM: {bad[c.id]}" for c in claims if c.id in bad)
-        fixes = ask(complete, WRITER, prompt + "\n\nThese claims were rejected. Return corrected versions with the "
-                    f"same id. Leave out any that cannot be fixed.\n{failed}", Draft).claims
-        fixes = {c.id: c for c in fixes if c.id in bad}
-        fixed, still_bad = review(fixes.values(), spec["sections"], source, cells, listing, hints, complete)
-        good |= fixed
-        bad = {id: reason for id, reason in (bad | still_bad).items() if id not in fixed}
-
-    return {
-        "audience": audience,
-        "title": spec["title"],
-        "sections": [
-            {"heading": s, "claims": [c for _, c in sorted(good.items()) if c["section"] == s]}
-            for s in spec["sections"]
-        ],
-        "rejected": [{"text": c.text, "reason": bad[c.id]} for c in claims if c.id in bad],
-    }
-
-
-def to_markdown(doc, name):
-    out = [f"# {name}: {doc['title'].lower()}"]
-    for section in doc["sections"]:
-        out.append(f"\n## {section['heading']}\n")
-        for claim in section["claims"]:
-            links = ", ".join(
-                f"[cell {c['cell']}, L{c['start']}" + (f"-L{c['end']}" if c["end"] > c["start"] else "")
-                + f"](notebook.py#L{c['start']}-L{c['end']})" for c in claim["citations"])
-            out.append(f"- {claim['text']} ({links})")
-        if not section["claims"]:
-            out.append("_No claim in this section passed the checks._")
-    if doc["rejected"]:
-        out.append(f"\n---\n\n{len(doc['rejected'])} claim(s) were left out because they failed the citation checks.")
-    return "\n".join(out) + "\n"
+    context = notebook_context(static_hints(source), cells)
+    prompt = writer_prompt(spec, context)
+    draft = number_claims(ask(complete, WRITER, prompt, DRAFT)["claims"])
+    good, bad = review(draft, spec["sections"], source, cells, context, complete)
+    if not bad:
+        return build_document(audience, draft, good, bad)
+    fixes = claims_with_ids(ask(complete, WRITER, repair_prompt(prompt, draft, bad), DRAFT)["claims"], bad)
+    fixed, still_bad = review(fixes, spec["sections"], source, cells, context, complete)
+    return build_document(audience, draft, *merge_repairs(good, bad, fixed, still_bad))

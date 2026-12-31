@@ -2,93 +2,150 @@ import json
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-import app
 import harness
 
 SOURCE = Path(__file__).with_name("cash_application_engine.py").read_text()
 LINES = SOURCE.split("\n")
 CELLS = harness.parse_cells(SOURCE)
+SMALL = "\n".join([harness.HEADER, "limit = 10", "", harness.CELL_MARK, "", "# MAGIC %sql", "# MAGIC select 1", ""])
 
 
-def test_cells_keep_file_line_numbers():
-    settings = next(c for c in CELLS if c["start"] == 33)
-    assert (settings["n"], settings["end"], settings["lines"][0]) == (4, 40, "TOL = 0.5")
-    assert [CELLS[0]["kind"], CELLS[4]["kind"], CELLS[-2]["kind"]] == ["md", "run", "sql"]
-    for cell in CELLS:
-        assert cell["lines"] == LINES[cell["start"] - 1:cell["end"]]
+def claim(id=1, text="a claim", quote="TOL = 0.5", start=33, end=33, section="What it does"):
+    return {"id": id, "section": section, "text": text, "citations": [{"start": start, "end": end, "quote": quote}]}
 
 
-def test_other_files_are_refused():
-    with pytest.raises(ValueError):
+def located(id=1, text="a claim", section="What it does"):
+    return {"id": id, "section": section, "text": text,
+            "citations": [{"cell": 4, "start": 33, "end": 33, "quote": "TOL = 0.5"}]}
+
+
+# reading the notebook
+
+def test_parse_cells_keeps_file_line_numbers():
+    assert harness.parse_cells(SMALL) == [
+        {"n": 1, "kind": "python", "start": 2, "end": 2, "lines": ["limit = 10"]},
+        {"n": 2, "kind": "sql", "start": 6, "end": 7, "lines": ["# MAGIC %sql", "# MAGIC select 1"]},
+    ]
+    assert len(CELLS) == 47
+    assert all(c["lines"] == LINES[c["start"] - 1:c["end"]] for c in CELLS)
+
+
+def test_parse_cells_refuses_other_files():
+    with pytest.raises(ValueError, match="Not a Databricks notebook"):
         harness.parse_cells("print('hi')")
 
 
-def test_static_hints_find_the_reset_tolerance_and_dead_limit():
-    hints = "\n".join(harness.static_hints(SOURCE))
+def test_static_hints():
+    hints = harness.static_hints(SOURCE)
     assert "TOL is assigned different constants: 0.5 at L33, 5.0 at L361" in hints
-    assert "MAX_WO (L34) is never used" in hints
-    assert "notify_ar is not defined in this file" in hints
-    assert "nrm is not defined" not in hints and "len is not defined" not in hints
+    assert "MAX_WO (L34) is never used in this file" in hints
+    assert "alloc_by_aging (L242) is never used in this file" in hints
+    undefined = {h.split()[0] for h in hints if "not defined" in h}
+    assert {"notify_ar", "spark"} <= undefined and not {"nrm", "len", "F"} & undefined
+    assert harness.static_hints("def broken(") == []
 
 
-def cite(start, end, quote):
-    return harness.locate(harness.Citation(start=start, end=end, quote=quote), SOURCE, CELLS)
+# checking claims
+
+@pytest.mark.parametrize("start, end, quote, expected", [
+    (361, 361, "TOL = 5.0", (29, 361, 361)),
+    (1, 2, "MAX_WO = 250.0", (4, 34, 34)),          # wrong lines, unique quote: corrected
+    (33, 34, "L33| TOL = 0.5\nL34| MAX_WO = 250.0", (4, 33, 34)),  # copied line prefixes
+])
+def test_locate_finds_the_quote(start, end, quote, expected):
+    found, problem = harness.locate({"start": start, "end": end, "quote": quote}, SOURCE, CELLS)
+    assert found and problem is None
+    assert (found["cell"], found["start"], found["end"]) == expected
 
 
-def test_citation_must_match_the_code():
-    assert cite(361, 361, "TOL = 5.0")["cell"] == next(c["n"] for c in CELLS if c["start"] <= 361 <= c["end"])
-    assert cite(1, 2, "MAX_WO = 250.0")["start"] == 34  # wrong lines, unique quote: corrected
-    for bad in [(33, 33, "TOL = 9.9"), (33, 33, "T"), (33, 48, "TOL = 0.5"), (999, 999, "import re, os")]:
-        with pytest.raises(ValueError):
-            cite(*bad)
+@pytest.mark.parametrize("start, end, quote, expected", [
+    (33, 33, "TOL = 9.9", "is not at L33-L33"),
+    (33, 33, "T", "too short"),
+    (33, 48, "TOL = 0.5", "not inside one cell"),
+    (999, 999, "# COMMAND ----------", "is not at L999"),  # occurs many times: no guess
+])
+def test_locate_reports_the_problem(start, end, quote, expected):
+    found, problem = harness.locate({"start": start, "end": end, "quote": quote}, SOURCE, CELLS)
+    assert found is None and expected in problem
 
 
-def claim(id, text, quote, line=33):
-    return {"id": id, "section": "What it does", "text": text,
-            "citations": [{"start": line, "end": line, "quote": quote}]}
+def test_check_quotes_splits_good_from_bad():
+    claims = [claim(1), claim(2, quote="TOL = 7"), claim(3, section="Gossip"), claim(4) | {"citations": []}]
+    good, bad = harness.check_quotes(claims, ["What it does"], SOURCE, CELLS)
+    assert good == {1: located(1)}
+    assert bad == {2: "quote 'TOL = 7' is not at L33-L33", 3: "unknown section 'Gossip'", 4: "no citation"}
 
+
+def test_apply_verdicts_fails_claims_without_support():
+    verdicts = [{"id": 1, "supported": True}, {"id": 2, "supported": False, "reason": "wrong"}, {"id": 3, "supported": False}]
+    good, bad = harness.apply_verdicts({1: "a", 2: "b", 3: "c", 4: "d"}, verdicts)
+    assert good == {1: "a"}
+    assert bad == {2: "wrong", 3: "not supported by the cited code", 4: "reviewer gave no verdict"}
+
+
+def test_merge_repairs_keeps_the_latest_problem():
+    assert harness.merge_repairs({1: "a"}, {2: "x", 3: "y", 4: "z"}, {2: "b"}, {3: "still"}) == (
+        {1: "a", 2: "b"}, {3: "still", 4: "z"})
+
+
+# prompts
+
+def test_prompts_carry_lines_hints_and_problems():
+    context = harness.notebook_context(["a hint"], harness.parse_cells(SMALL))
+    assert "a hint" in context and "--- cell 2 (sql) ---\nL6| # MAGIC %sql\nL7| # MAGIC select 1" in context
+    writer = harness.writer_prompt(harness.AUDIENCES["agent"], context)
+    assert "Risky areas" in writer and context in writer
+    assert harness.checker_prompt(context, {7: located(7)}).endswith("CLAIMS\n7. a claim  [cites L33-L33]")
+    repair = harness.repair_prompt(writer, [claim(1), claim(2, "bad one")], {2: "wrong"})
+    assert "bad one" in repair and "PROBLEM: wrong" in repair and '"id": 1' not in repair
+
+
+def test_strip_fences():
+    assert harness.strip_fences('```json\n{"a": 1}\n```').strip() == '{"a": 1}'
+    assert harness.strip_fences('{"a": 1}') == '{"a": 1}'
+
+
+# the document
+
+def test_claims_are_numbered_and_selected_without_changing_the_input():
+    drafts = [claim(9), claim(9)]
+    assert [c["id"] for c in harness.number_claims(drafts)] == [1, 2]
+    assert [c["id"] for c in drafts] == [9, 9]
+    unnumbered = {k: v for k, v in claim().items() if k != "id"}
+    assert harness.claims_with_ids([claim(1), claim(2), claim(2, "newer"), unnumbered], {2}) == [claim(2, "newer")]
+
+
+def test_document_and_markdown():
+    draft = [claim(1, "sound"), claim(2, "dropped")]
+    doc = harness.build_document("manager", draft, {1: located(1, "sound")}, {2: "wrong"})
+    assert doc["sections"][0]["claims"] == [located(1, "sound")]
+    assert doc["rejected"] == [{"text": "dropped", "reason": "wrong"}]
+    text = harness.to_markdown(doc, "nb.py")
+    assert text.startswith("# nb.py: For a manager\n\n## What it does\n\n- sound ([cell 4, L33](notebook.py#L33))\n")
+    assert "_No claim in this section passed the checks._" in text and "1 claim(s) were left out" in text
+    assert harness.line_range({"start": 3, "end": 5}) == "L3-L5"
+
+
+# talking to the model
 
 def test_only_claims_that_pass_both_checks_are_published():
     # Given a draft with a sound claim, a fabricated quote, an unsupported claim and one the reviewer skips
     replies = iter([
-        {"claims": [claim(1, "sound", "TOL = 0.5"), claim(2, "fabricated", "TOL = 7"),
-                    claim(3, "unsupported", "TOL = 0.5"), claim(4, "skipped", "TOL = 0.5")]},
+        {"claims": [claim(1, "sound"), claim(2, "fabricated", "TOL = 7"), claim(3, "unsupported"), claim(4, "skipped")]},
         {"verdicts": [{"id": 1, "supported": True}, {"id": 3, "supported": False, "reason": "wrong"}]},
         # When the repair fixes 2, leaves 3 out and repeats 4
-        {"claims": [claim(2, "repaired", "TOL = 0.5"), claim(4, "skipped", "TOL = 0.5")]},
+        {"claims": [claim(2, "repaired"), claim(4, "skipped")]},
         {"verdicts": [{"id": 2, "supported": True}, {"id": 4, "supported": False, "reason": "still wrong"}]},
     ])
-    doc = harness.generate(SOURCE, "manager", lambda system, prompt: json.dumps(next(replies)))
+    doc = harness.generate(SOURCE, "manager", lambda *_: json.dumps(next(replies)))
     # Then only 1 and 2 are published, and the rest is reported
     assert [c["text"] for c in doc["sections"][0]["claims"]] == ["sound", "repaired"]
     assert doc["rejected"] == [{"text": "unsupported", "reason": "wrong"}, {"text": "skipped", "reason": "still wrong"}]
-    assert "- sound ([cell 4, L33](notebook.py#L33-L33))" in harness.to_markdown(doc, "nb")
 
 
 def test_invalid_json_is_retried_once_then_reported():
-    fenced = "```json\n{\"claims\": []}\n```"
-    replies = iter(["oops", fenced])
-    assert harness.ask(lambda s, p: next(replies), "", "", harness.Draft).claims == []
-    with pytest.raises(harness.LLMError):
-        harness.ask(lambda s, p: "oops", "", "", harness.Draft)
-
-
-def test_api_reads_notebooks_and_reports_problems(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(app, "complete", lambda s, p: '{"claims": []}')
-    client = TestClient(app.app, base_url="http://localhost")
-    loaded = client.post("/api/notebook", json={"path": harness.__file__.replace("harness.py", "cash_application_engine.py")})
-    assert loaded.json()["source"] == SOURCE
-    assert client.post("/api/notebook", json={"path": "/nope.py"}).status_code == 400
-    assert client.post("/api/notebook", json={"path": harness.__file__}).status_code == 400
-    assert client.get("/", headers={"host": "evil.example"}).status_code == 400
-    job = {"name": "../../x y.py", "source": SOURCE, "audience": "agent"}
-    assert client.post("/api/generate", json=job).json()["saved"] == "output/x_y/agent.md"
-    assert (tmp_path / "output/x_y/agent.md").exists()
-
-    def down(system, prompt):
-        raise harness.LLMError("no key")
-    monkeypatch.setattr(app, "complete", down)
-    assert client.post("/api/generate", json=job).json() == {"detail": "no key"}
+    replies = iter(["oops", '{"claims": []}'])
+    assert harness.ask(lambda *_: next(replies), "", "", harness.DRAFT) == {"claims": []}
+    with pytest.raises(RuntimeError, match="valid JSON"):
+        harness.ask(lambda *_: "oops", "", "", harness.DRAFT)

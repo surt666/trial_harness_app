@@ -34,7 +34,7 @@ class Job(BaseModel):
 def complete(system, prompt):
     missing = [k for k in ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY") if not os.getenv(k)]
     if missing:
-        raise harness.LLMError(f"Set {', '.join(missing)} in .env (see .env.example), then restart")
+        raise RuntimeError(f"Set {', '.join(missing)} in .env (see .env.example), then restart")
     client = OpenAI(base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"],
                     timeout=float(os.getenv("LLM_TIMEOUT", "180")), max_retries=1)  # free tiers count requests per day
     reply = client.chat.completions.create(
@@ -69,7 +69,7 @@ def generate(job: Job):
         doc = harness.generate(job.source, job.audience, complete)
     except APIStatusError as e:
         raise HTTPException(502, f"The LLM provider answered {e.status_code}: {e.response.text[:600]}")
-    except (harness.LLMError, OpenAIError) as e:
+    except (RuntimeError, OpenAIError) as e:
         raise HTTPException(502, str(e))
     folder = Path("output") / re.sub(r"[^\w-]", "_", Path(job.name).stem)
     folder.mkdir(parents=True, exist_ok=True)
