@@ -79,8 +79,9 @@ def make_cell(n, lines, body):
 def parse_cells(source):
     """Split on Databricks markers; line numbers are 1-based positions in the file."""
     lines = source.split("\n")
-    if lines[0].strip() != HEADER:
-        raise ValueError(f"Not a Databricks notebook: line 1 must be '{HEADER}'")
+    # Older exports add "exported at <date>" to this line.
+    if not lines[0].startswith(HEADER):
+        raise ValueError(f"Not a Databricks notebook: line 1 must start with '{HEADER}'")
     marks = [0, *(i for i, line in enumerate(lines) if line.strip() == CELL_MARK), len(lines)]
     bodies = ([i for i in range(a + 1, b) if lines[i].strip()] for a, b in pairwise(marks))
     return [make_cell(n, lines, body) for n, body in enumerate(filter(None, bodies), 1)]

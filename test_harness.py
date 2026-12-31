@@ -31,6 +31,11 @@ def test_parse_cells_keeps_file_line_numbers():
     assert all(c["lines"] == LINES[c["start"] - 1:c["end"]] for c in CELLS)
 
 
+def test_parse_cells_accepts_a_dated_header():
+    dated = SMALL.replace(harness.HEADER, harness.HEADER + " exported at Mon, 28 Mar 2016 15:39:58 UTC")
+    assert harness.parse_cells(dated) == harness.parse_cells(SMALL)
+
+
 def test_parse_cells_refuses_other_files():
     with pytest.raises(ValueError, match="Not a Databricks notebook"):
         harness.parse_cells("print('hi')")
