@@ -34,6 +34,16 @@ Change `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env`. Any provider wit
 5. **Support check, by the model.** A second call judges whether the cited code shows that the claim is true. A claim without a verdict fails.
 6. **One repair round.** Failed claims go back with the reason and are checked again. Those that still fail are left out and listed in the app.
 
+## Architecture principles
+
+- **The model proposes, code verifies.** Nothing reaches a document without passing the checks above.
+- **Pure core, thin shell.** `harness.py` holds the logic as pure functions on plain data. `app.py` holds the side effects: files, environment, network and memory.
+- **Effects are passed in.** Only `ask`, `review` and `generate` call the model, through a function they are given. Tests pass a fake one, so they need no key or network.
+- **Functions and data, not objects.** The project defines no classes. Claims, cells and documents are dicts and lists, and functions return new values instead of changing their input. Model replies are validated against typed shapes when they arrive.
+- **Problems are values.** A failed check returns the reason next to the result, so it can be sent back for repair and shown to the user. Exceptions are kept for what stops a whole run.
+- **One piece of state.** Opened notebooks are kept in memory under a hash of their content, so an entry never changes. A restart clears it.
+- **HTML from the server.** Jinja2 templates escape all notebook and model text. htmx swaps the fragments in, so the project has no JavaScript of its own.
+
 ## Design decisions
 
 - **The model never writes the document.** It returns claims, and code builds the page from those that pass. Headings are fixed in code, so uncited text cannot slip in.
@@ -41,7 +51,8 @@ Change `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env`. Any provider wit
 - **Missing beats wrong.** A rejected claim is dropped and reported, not shown with a warning.
 - **The whole notebook goes in one prompt.** The rules are scattered across cells, so splitting it would hide conflicts such as a setting that is changed 300 lines later.
 - **One client for all providers.** Switching is configuration, not code.
-- **Local only.** The server listens on 127.0.0.1 and refuses other host names, because it reads files from disk.
+- **Local only.** The server reads files from disk, so it listens on 127.0.0.1, refuses other host names, and refuses form posts from other websites.
+- **htmx is a local copy** (`static/htmx.min.js`, version 2.0.11), so the page needs no CDN.
 
 ## Limits
 
