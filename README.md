@@ -97,7 +97,8 @@ Change `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env`. Any provider wit
 
 ## What I would do next
 
-1. Score documents against a list of known traps in the sample notebook, to compare models and prompts.
-2. Use a different model for the support check.
-3. Reopen saved documents in the app.
-4. Support `.ipynb` and follow `%run` into other notebooks.
+1. Talk to a manager, a developer and someone who works with coding agents. Watch them use the documents, and ask whether the scope is right, what is missing, and whether they want them shorter or more detailed. The current limits per section are my guess.
+2. Score documents against a list of known traps in the sample notebook, to compare models and prompts.
+3. Use a different model for the support check.
+4. Reopen saved documents in the app.
+5. Support `.ipynb` and follow `%run` into other notebooks.
