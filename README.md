@@ -35,21 +35,19 @@ More screenshots: [developer](screenshots/developer.png), [AI agent](screenshots
 
 ## Model comparison
 
-One run per model on the sample notebook, so some differences are chance.
+One run per model on the sample notebook, so some differences are chance. Three numbers are manager / developer / coding agent.
 
 | | Opus 5.6 | Sonnet 5.6 | Qwen 3.8 27B (local) |
 |---|---|---|---|
-| Claims published | 94 | 82 | 31 |
-| Claims left out | 1 | 1 | 7 |
-| Disputed invoices can still be paid (L292) | found | found | missed |
-| A one-company run overwrites all companies (L459) | found | found | missed |
-| "FIFO" pays the largest invoice first (L320) | found | found | sort order only |
+| Claims published | 14 / 28 / 23 | 14 / 27 / 22 | 9 / 27 / 23 |
+| Words | 345 / 776 / 630 | 300 / 617 / 464 | 137 / 387 / 707 |
+| Claims left out | 0 | 0 | 1 |
+| False claims found when reading them | none | none | several |
 
-- **Opus** has the most specific checks for the developer and the coding agent.
-- **Sonnet** is shorter and found a risk Opus missed: customers missing from the customer file share one blank group, so one can pay another's invoice (L142, L281).
-- **Qwen** is mostly accurate but thin. Six of its seven rejected claims failed the quote check on multi-line quotes, where it wrote `\n` as text.
+- **Opus and Sonnet** agree on the main risks: a one-company run overwrites all companies (L459), disputed invoices can still be paid (L292), and "FIFO" pays the largest invoice first (L320). Sonnet writes less.
+- **Qwen** is not reliable enough to use unread. Its manager document says disputed invoices are never paid, which its own developer document contradicts. It approved that claim itself, which is why a different model should do the support check.
 
-The Opus documents are the ones above. The others are in `comparisons/`: [Sonnet](comparisons/claude-sonnet-5-6), [Qwen](comparisons/qwen3.8-27b-local) and [an earlier Opus run](comparisons/claude-opus-5-6).
+The Opus documents are the ones above. The others are in `comparisons/`: [Sonnet](comparisons/claude-sonnet-5-6) and [Qwen](comparisons/qwen3.8-27b-local).
 
 ## Switch provider
 

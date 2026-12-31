@@ -2,32 +2,45 @@
 
 ## Overview
 
-- The notebook implements a 'cash app v3' allocation engine that processes bank receipts and open items to generate allocation lines. ([cell 1, L3](notebook.py#L3))
-- The header states that the new logic starts from Q2 and explicitly instructs not to use the v2 notebook anymore. ([cell 1, L4](notebook.py#L4))
+- The notebook matches bank receipts to open invoices using reference numbers, customer names, and exact amounts. ([cell 26, L286-L328](notebook.py#L286-L328))
+- Unmatched amounts are written off if they fall below a tolerance threshold or marked as unapplied. ([cell 26, L330-L335](notebook.py#L330-L335))
+- If dry is "N", the run overwrites the Delta tables for allocation lines, open items, and appends to the aging snapshot table. ([cell 37, L458-L459](notebook.py#L458-L459), [cell 38, L473-L474](notebook.py#L473-L474), [cell 39, L485-L486](notebook.py#L485-L486))
 
 ## Structure
 
-- The notebook imports Spark SQL functions, window functions, and various Python libraries including pandas and numpy to process data. ([cell 2, L8-L14](notebook.py#L8-L14))
-- Configuration variables such as TOL, MAX_WO, EX_TOL, and a mapping of bank account identifiers to company codes are defined in the initial Python cell. ([cell 4, L33-L36](notebook.py#L33-L36))
+- The notebook uses pandas DataFrames for the core allocation logic after converting Spark DataFrames. ([cell 24, L271-L272](notebook.py#L271-L272))
+- Functions apply_ref, apply_exact, and apply_fifo perform the matching logic sequentially for each receipt. ([cell 26, L286-L328](notebook.py#L286-L328))
+- The alloc_by_aging function is defined but never called in the notebook. ([cell 23, L242-L261](notebook.py#L242-L261))
 
 ## Inputs and outputs
 
-- The notebook reads multiple CSV files including bank_receipts.csv, open_items.csv, customers.csv, ar_overrides.csv, and fx_rates.csv from the source directory. ([cell 6, L48](notebook.py#L48), [cell 8, L67](notebook.py#L67), [cell 9, L80](notebook.py#L80), [cell 13, L131](notebook.py#L131), [cell 16, L169](notebook.py#L169))
-- The primary output is written to the table fin_cash.alloc_lines in Delta format when the dry run flag is set to N. ([cell 37, L459](notebook.py#L459))
+- Inputs include CSV files for bank receipts, open items, customers, FX rates, and AR overrides. ([cell 6, L48-L53](notebook.py#L48-L53), [cell 8, L67-L76](notebook.py#L67-L76))
+- The output table is fin_cash.alloc_lines, written in overwrite mode if dry run is disabled. ([cell 37, L458-L460](notebook.py#L458-L460))
+- The fin_cash.open_items_after table records the remaining balance for each open item after allocation. ([cell 38, L471-L474](notebook.py#L471-L474))
+- The fin_cash.ar_aging_snap table is appended with an aging report based on remaining open balances. ([cell 39, L481-L486](notebook.py#L481-L486))
 
 ## Data flow
 
-- Bank receipts are filtered to include only positive amounts and dates on or before the run date, then mapped to company codes using a bank account map. ([cell 7, L57-L59](notebook.py#L57-L59))
-- Customer identification is determined by a priority logic that checks for overrides, references from remit text, and name matches, storing the source in the id_src column. ([cell 14, L137-L141](notebook.py#L137-L141))
+- Receipts are joined with open items and customer aliases to determine the customer for each receipt. ([cell 14, L136-L142](notebook.py#L136-L142))
+- FX rates are applied to convert receipt and open item amounts to USD for matching. ([cell 18, L185-L191](notebook.py#L185-L191))
+- The allocation loop processes receipts in order of validation date, applying reference, exact, and FIFO matches. ([cell 30, L367-L382](notebook.py#L367-L382))
+- Rounding adjustments are applied to the last non-write-off line for each receipt to ensure totals match. ([cell 32, L397-L405](notebook.py#L397-L405))
+- General ledger codes are assigned based on the allocation type and company code. ([cell 33, L410-L415](notebook.py#L410-L415))
 
 ## Rules it applies
 
-- The allocation engine applies references first, then exact matches, and finally FIFO logic to remaining amounts, with write-offs applied to specific documents. ([cell 30, L372-L377](notebook.py#L372-L377))
-- The apply_exact function matches open items where the difference between the open amount and remaining receipt amount is within EX_TOL (0.01). ([cell 26, L305](notebook.py#L305))
-- The apply_fifo function sorts candidate documents by descending balance and allocates until the remaining amount is less than 0.005. ([cell 26, L319-L323](notebook.py#L319-L323))
+- Reference matching uses document numbers found in the remittance text. ([cell 26, L286-L300](notebook.py#L286-L300))
+- Exact matching finds open items where the remaining balance is within EX_TOL of the receipt amount. ([cell 26, L302-L314](notebook.py#L302-L314))
+- FIFO matching allocates to the largest open item first within the same customer pool. ([cell 26, L316-L328](notebook.py#L316-L328))
+- Write-offs are applied to remaining balances that are above 0.005 but below TOL. ([cell 26, L330-L335](notebook.py#L330-L335))
+- Disputed open items are excluded from exact and FIFO matching, but reference matching does not explicitly filter them. ([cell 26, L305](notebook.py#L305), [cell 26, L319](notebook.py#L319), [cell 26, L289-L295](notebook.py#L289-L295))
+- Receipts without a resolved customer are marked as SUSP instead of UNAPP if they have remaining amount. ([cell 30, L378-L382](notebook.py#L378-L382))
 
 ## Surprises
 
-- The TOL variable is initially set to 0.5 but is reassigned to 5.0 near the end of the notebook, effectively changing the threshold for FIFO allocation during the final loop. ([cell 4, L33](notebook.py#L33), [cell 29, L361](notebook.py#L361))
-- The MAX_WO variable is defined with a value of 250.0 but is never used in the subsequent logic or functions. ([cell 4, L34](notebook.py#L34))
-- The function alloc_by_aging is defined with logic to allocate by aging buckets but is never called or used in the rest of the notebook. ([cell 23, L242](notebook.py#L242))
+- The TOL constant is redefined from 0.5 to 5.0 before the write-off logic is applied. ([cell 4, L33](notebook.py#L33), [cell 29, L361](notebook.py#L361))
+- MAX_WO is defined but never used in the notebook. ([cell 4, L34](notebook.py#L34))
+- The alloc_by_aging function is defined but not called; aging_rpt is used instead. ([cell 23, L242-L261](notebook.py#L242-L261))
+- The fin_cash.ar_aging_snap table is appended, not overwritten, which may accumulate duplicate snapshots. ([cell 39, L486](notebook.py#L486))
+- The check_bal function only prints negative balances but does not halt the run. ([cell 26, L337-L341](notebook.py#L337-L341))
+- The reconciliation check at L424 only prints mismatches and does not fail the notebook. ([cell 34, L424-L427](notebook.py#L424-L427))
