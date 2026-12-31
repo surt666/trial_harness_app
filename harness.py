@@ -1,7 +1,7 @@
 """Turns a Databricks notebook into documents whose every claim is checked against the code.
 
 Everything here is a pure function on plain data, except ask, review and generate:
-those call the model, through the complete(system, prompt) function they are given.
+those call the model, through the complete(system, prompt, schema) function they are given.
 """
 
 import ast
@@ -9,7 +9,7 @@ import builtins
 import json
 import re
 from itertools import pairwise
-from typing import NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -18,7 +18,8 @@ CELL_MARK = "# COMMAND ----------"
 
 Citation = TypedDict("Citation", {"start": int, "end": int, "quote": str})
 Claim = TypedDict("Claim", {"id": NotRequired[int], "section": str, "text": str, "citations": list[Citation]})
-Verdict = TypedDict("Verdict", {"id": int, "supported": bool, "reason": NotRequired[str]})
+# Models write fields in schema order, so reason comes before the verdict it leads to.
+Verdict = TypedDict("Verdict", {"id": int, "reason": NotRequired[str], "supported": bool})
 DRAFT = TypeAdapter(TypedDict("Draft", {"claims": list[Claim]}))
 VERDICTS = TypeAdapter(TypedDict("Verdicts", {"verdicts": list[Verdict]}))
 
@@ -258,10 +259,20 @@ def to_markdown(doc, name):
 
 # --- talking to the model ---
 
+def strict_schema(node) -> Any:
+    """Require every field and allow no others, as providers demand for guaranteed JSON."""
+    if isinstance(node, list):
+        return [strict_schema(n) for n in node]
+    if not isinstance(node, dict):
+        return node
+    closed = {k: strict_schema(v) for k, v in node.items()}
+    return {**closed, "required": list(node["properties"]), "additionalProperties": False} if "properties" in node else closed
+
+
 def ask(complete, system, prompt, shape, retries=1):
     """Call the model and parse its JSON, letting it correct a malformed reply."""
     try:
-        return shape.validate_json(strip_fences(complete(system, prompt)))
+        return shape.validate_json(strip_fences(complete(system, prompt, strict_schema(shape.json_schema()))))
     except ValidationError as e:
         if not retries:
             raise RuntimeError("The model did not return valid JSON twice in a row") from e

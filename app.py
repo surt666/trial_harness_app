@@ -48,8 +48,7 @@ def llm_settings(env):
         # One retry only: free tiers count requests per day.
         "client": {"base_url": env["LLM_BASE_URL"], "api_key": env["LLM_API_KEY"],
                    "timeout": float(env.get("LLM_TIMEOUT") or 180), "max_retries": 1},
-        "request": {"model": env["LLM_MODEL"], "response_format": {"type": "json_object"},
-                    **({"reasoning_effort": effort} if effort else {})},
+        "request": {"model": env["LLM_MODEL"], **({"reasoning_effort": effort} if effort else {})},
     }
 
 
@@ -61,9 +60,11 @@ def output_files(name, source, doc):
 
 # --- side effects ---
 
-def call_model(settings, system, prompt):
+def call_model(settings, system, prompt, schema):
     reply = OpenAI(**settings["client"]).chat.completions.create(
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}], **settings["request"])
+        messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+        response_format={"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}},
+        **settings["request"])
     return reply.choices[0].message.content or ""
 
 

@@ -144,6 +144,13 @@ def test_only_claims_that_pass_both_checks_are_published():
     assert doc["rejected"] == [{"text": "unsupported", "reason": "wrong"}, {"text": "skipped", "reason": "still wrong"}]
 
 
+def test_strict_schema_closes_every_object():
+    schema = harness.strict_schema(harness.VERDICTS.json_schema())
+    verdict = schema["$defs"]["Verdict"]
+    assert verdict["required"] == ["id", "reason", "supported"]  # reasoning before the verdict
+    assert schema["additionalProperties"] is False and verdict["additionalProperties"] is False
+
+
 def test_invalid_json_is_retried_once_then_reported():
     replies = iter(["oops", '{"claims": []}'])
     assert harness.ask(lambda *_: next(replies), "", "", harness.DRAFT) == {"claims": []}
