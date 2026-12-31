@@ -77,6 +77,8 @@ Change `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` in `.env`. Any provider wit
 ## Design decisions
 
 - **The model never writes the document.** It returns claims, and code builds the page from those that pass. Headings are fixed in code, so uncited text cannot slip in.
+- **Limits, not targets.** Each section has a maximum number of claims and each reader a word limit. A minimum made the model pad documents about small notebooks.
+- **The prompts name kinds of problems, not examples.** The writer gets a general list of what goes wrong in notebooks, ranked by harm to the reader. Nothing in it comes from the sample notebook.
 - **The cell number comes from the line number.** The model cannot get it wrong.
 - **Missing beats wrong.** A rejected claim is dropped and reported, not shown with a warning.
 - **The whole notebook goes in one prompt.** The rules are scattered across cells, so splitting it would hide conflicts such as a setting that is changed 300 lines later.

@@ -102,7 +102,7 @@ def test_prompts_carry_lines_hints_and_problems():
     context = harness.notebook_context(["a hint"], harness.parse_cells(SMALL))
     assert "a hint" in context and "--- cell 2 (sql) ---\nL6| # MAGIC %sql\nL7| # MAGIC select 1" in context
     writer = harness.writer_prompt(harness.AUDIENCES["agent"], context)
-    assert "Risky areas" in writer and context in writer
+    assert "\nRisky areas: at most 8\n" in writer and context in writer
     assert harness.checker_prompt(context, {7: located(7)}).endswith("CLAIMS\n7. a claim  [cites L33-L33]")
     repair = harness.repair_prompt(writer, [claim(1), claim(2, "bad one")], {2: "wrong"})
     assert "bad one" in repair and "PROBLEM: wrong" in repair and '"id": 1' not in repair
